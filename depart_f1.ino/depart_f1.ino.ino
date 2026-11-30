@@ -1,12 +1,20 @@
 /*
- * F1 Reaction Challenge depart F1 
+ * F1 Reaction Challenge - depart F1 
  *
- * Moniteur serie : 9600 bauds.
+ * L'ecran affiche "READY?". Le joueur appuie sur le bouton, l'ecran affiche
+ * "START", puis les feux s'allument et le depart commence. Le resultat
+ * s'affiche a l'ecran et dans le moniteur serie (9600 bauds).
  */
+
+#include <Wire.h>
+#include <U8x8lib.h>
 
 #define APPUI_NIVEAU_HAUT 1   // mettre 0 si le bouton donne LOW quand on appuie
 #define ANTI_REBOND_MS    50
 #define TEMPS_MAX_MS      1500
+
+// Grove OLED 1.12" 96x96 V1.0 (SSD1327). U8x8 = texte seulement, tres peu de RAM.
+U8X8_SSD1327_SEEED_96X96_HW_I2C ecran(/* reset=*/ U8X8_PIN_NONE);
 
 volatile bool     appui = false;
 volatile uint16_t ticksAppui = 0;
@@ -44,24 +52,40 @@ bool attendreOuAppui(uint16_t ms) {
   return false;
 }
 
+// Efface l'ecran et ecrit un mot en grand (2x), centre. 12 colonnes de 8 px.
+void afficherGrand(const char *texte, uint8_t ligne) {
+  ecran.clear();
+  uint8_t col = (12 - 2 * strlen(texte)) / 2;
+  ecran.draw2x2String(col, ligne, texte);
+}
+
 void setup() {
   Serial.begin(9600);
   DDRD |= (1 << PD2) | (1 << PD5) | (1 << PD6) | (1 << PD7);  // feux 1 a 4 en sortie
   DDRB |= (1 << PB0);                                           // feu 5 en sortie
-  DDRD &= ~(1 << PD4);                            // bouton en entree
-  PCICR  |= (1 << PCIE2);                         // interruptions PCINT16..23
-  PCMSK2 |= (1 << PCINT20);                       // seulement D4
+  DDRD &= ~(1 << PD4);                                          // bouton en entree
+  PCICR  |= (1 << PCIE2);                                       // interruptions PCINT16..23
+  PCMSK2 |= (1 << PCINT20);                                     // seulement D4
   randomSeed(analogRead(A3));
   feux(0);
+
+  ecran.begin();
+  ecran.setFont(u8x8_font_chroma48medium8_r);
 }
 
 void loop() {
-  Serial.println(F("\nAppuie sur le bouton pour lancer un depart..."));
+  // 1. Attente du joueur
+  afficherGrand("READY?", 5);
+  Serial.println(F("\nREADY? Appuie sur le bouton..."));
   appui = false;
   while (!appui) {}
-  delay(800);           // le temps de relacher le bouton
+
+  // 2. Le joueur a appuye : START
+  afficherGrand("START", 5);
+  delay(800);           // le temps de relacher le bouton et de lire START
   appui = false;
 
+  // 3. Depart F1
   bool fauxDepart = false;
   for (uint8_t i = 1; i <= 5 && !fauxDepart; i++) {
     feux(i);
@@ -70,9 +94,12 @@ void loop() {
   uint16_t delai = random(200, 3001);
   if (!fauxDepart && attendreOuAppui(delai)) fauxDepart = true;
 
+  // 4. Resultat
   if (fauxDepart) {
-    Serial.println(F("FAUX DEPART !"));
     for (uint8_t j = 0; j < 3; j++) { feux(5); delay(150); feux(0); delay(150); }
+    afficherGrand("FAUX", 3);
+    ecran.draw2x2String(0, 6, "DEPART");
+    Serial.println(F("FAUX DEPART !"));
   } else {
     noInterrupts();
     feux(0);                                // feux eteints...
@@ -88,14 +115,19 @@ void loop() {
 
     if (appui) {
       uint32_t ms = ((uint32_t)ticksAppui * 64UL) / 1000UL;
+      char texte[7];
+      snprintf(texte, sizeof(texte), "%lums", (unsigned long)ms);
+      afficherGrand(texte, 5);
       Serial.print(F("Temps de reaction : "));
       Serial.print(ms);
       Serial.print(F(" ms (delai aleatoire : "));
       Serial.print(delai);
       Serial.println(F(" ms)"));
     } else {
+      afficherGrand("TROP", 3);
+      ecran.draw2x2String(0, 6, " LENT ");
       Serial.println(F("Pas de reaction"));
     }
   }
-  delay(2000);
+  delay(3000);
 }
